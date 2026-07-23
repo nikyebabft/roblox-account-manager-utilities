@@ -36,7 +36,7 @@ See [PRIVACY.md](PRIVACY.md) for the full data and network list.
 - Relaunch selected accounts after they leave a game.
 - Store account data with Windows or password-based encryption.
 
-## Build it yourself
+## Don't trust us? Build it yourself
 
 Building from source is the best way to know which code produced the executable.
 
