@@ -332,3 +332,23 @@ __pycache__/
 *.xsd.cs
 
 # OpenCover UI anal
+
+# Local Roblox Account Manager data
+AccountData.json
+AccountData*.json
+RAMSettings.ini
+RAMTheme.ini
+RecentGames.json
+FavoriteGames.json
+BrowserConfig.json
+CustomClientAppSettings.json
+proxies.txt
+AccountDumps/
+no773fix.txt
+NoEncryption.IUnderstandTheRisks.iautamor
+handle.bin
+libsodium.dll
+Auto Update.exe
+AU.exe
+Update/
+*.pre-*.bak

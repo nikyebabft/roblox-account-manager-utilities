@@ -129,9 +129,9 @@ namespace RBX_Alt_Manager
             this.PasswordSelectionPanel.SuspendLayout();
             this.EncryptionSelectionPanel.SuspendLayout();
             this.SuspendLayout();
-            // 
+            //
             // LabelJobID
-            // 
+            //
             this.LabelJobID.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
             this.LabelJobID.AutoSize = true;
             this.LabelJobID.Location = new System.Drawing.Point(600, 27);

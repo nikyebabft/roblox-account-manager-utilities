@@ -331,8 +331,7 @@ namespace RBX_Alt_Manager.Forms
             this.RSLabel.Name = "RSLabel";
             this.RSLabel.Size = new System.Drawing.Size(263, 26);
             this.RSLabel.TabIndex = 12;
-            this.RSLabel.Text = "Some settings may require the program to be restarted such as WebServer Port and " +
-    "Disable Aging Alert";
+            this.RSLabel.Text = "Some settings may require the program to be restarted, including Multi Roblox.";
             // 
             // EncryptionSelectionButton
             // 

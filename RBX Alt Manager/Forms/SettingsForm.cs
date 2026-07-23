@@ -3,7 +3,6 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
-using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace RBX_Alt_Manager.Forms
@@ -23,7 +22,9 @@ namespace RBX_Alt_Manager.Forms
 
         private void SettingsForm_Load(object sender, EventArgs e)
         {
-            AutoUpdateCB.Checked = AccountManager.General.Get<bool>("CheckForUpdates");
+            AutoUpdateCB.Checked = Program.AutomaticUpdatesEnabled && AccountManager.General.Get<bool>("CheckForUpdates");
+            AutoUpdateCB.Enabled = Program.AutomaticUpdatesEnabled;
+            AutoUpdateCB.Text = "Check for Updates (disabled in this build)";
             AsyncJoinCB.Checked = AccountManager.General.Get<bool>("AsyncJoin");
             LaunchDelayNumber.Value = AccountManager.General.Get<decimal>("AccountJoinDelay");
             SavePasswordCB.Checked = AccountManager.General.Get<bool>("SavePasswords");
@@ -36,15 +37,15 @@ namespace RBX_Alt_Manager.Forms
             MaxRecentGamesNumber.Value = AccountManager.General.Get<int>("MaxRecentGames");
 
             EnableDMCB.Checked = AccountManager.Developer.Get<bool>("DevMode");
-            EnableWSCB.Checked = AccountManager.Developer.Get<bool>("EnableWebServer");
-            ERRPCB.Checked = AccountManager.WebServer.Get<bool>("EveryRequestRequiresPassword");
-            AllowGCCB.Checked = AccountManager.WebServer.Get<bool>("AllowGetCookie");
-            AllowGACB.Checked = AccountManager.WebServer.Get<bool>("AllowGetAccounts");
-            AllowLACB.Checked = AccountManager.WebServer.Get<bool>("AllowLaunchAccount");
-            AllowAECB.Checked = AccountManager.WebServer.Get<bool>("AllowAccountEditing");
-            AllowExternalConnectionsCB.Checked = AccountManager.WebServer.Get<bool>("AllowExternalConnections");
-            PasswordTextBox.Text = AccountManager.WebServer.Get("Password");
-            PortNumber.Value = AccountManager.WebServer.Get<decimal>("WebServerPort");
+            foreach (Control control in new Control[]
+            {
+                EnableWSCB, PortLabel, PortNumber, ERRPCB, AllowGCCB, AllowGACB,
+                AllowLACB, AllowAECB, AllowExternalConnectionsCB, WSPWLabel, PasswordTextBox
+            })
+                control.Visible = false;
+
+            ForceUpdateButton.Enabled = Program.AutomaticUpdatesEnabled;
+            ForceUpdateButton.Text = "Force Update (disabled in this build)";
 
             PresenceCB.Checked = AccountManager.General.Get<bool>("ShowPresence");
             PresenceUpdateRateNum .Value = AccountManager.General.Get<int>("PresenceUpdateRate");
@@ -84,7 +85,7 @@ namespace RBX_Alt_Manager.Forms
         {
             if (!SettingsLoaded) return;
 
-            AccountManager.General.Set("CheckForUpdates", AutoUpdateCB.Checked ? "true" : "false");
+            AccountManager.General.Set("CheckForUpdates", Program.AutomaticUpdatesEnabled && AutoUpdateCB.Checked ? "true" : "false");
             AccountManager.IniSettings.Save("RAMSettings.ini");
         }
 
@@ -206,80 +207,38 @@ namespace RBX_Alt_Manager.Forms
 
         private void EnableWSCB_CheckedChanged(object sender, EventArgs e)
         {
-            if (!SettingsLoaded) return;
-
-            AccountManager.Developer.Set("EnableWebServer", EnableWSCB.Checked ? "true" : "false");
-            AccountManager.IniSettings.Save("RAMSettings.ini");
-
-            MessageBox.Show("Roblox Account Manager must be restarted to enable this setting", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void ERRPCB_CheckedChanged(object sender, EventArgs e)
         {
-            if (!SettingsLoaded) return;
-
-            AccountManager.WebServer.Set("EveryRequestRequiresPassword", ERRPCB.Checked ? "true" : "false");
-            AccountManager.IniSettings.Save("RAMSettings.ini");
         }
 
         private void AllowGCCB_CheckedChanged(object sender, EventArgs e)
         {
-            if (!SettingsLoaded) return;
-
-            AccountManager.WebServer.Set("AllowGetCookie", AllowGCCB.Checked ? "true" : "false");
-            AccountManager.IniSettings.Save("RAMSettings.ini");
         }
 
         private void AllowGACB_CheckedChanged(object sender, EventArgs e)
         {
-            if (!SettingsLoaded) return;
-
-            AccountManager.WebServer.Set("AllowGetAccounts", AllowGACB.Checked ? "true" : "false");
-            AccountManager.IniSettings.Save("RAMSettings.ini");
         }
 
         private void AllowLACB_CheckedChanged(object sender, EventArgs e)
         {
-            if (!SettingsLoaded) return;
-
-            AccountManager.WebServer.Set("AllowLaunchAccount", AllowLACB.Checked ? "true" : "false");
-            AccountManager.IniSettings.Save("RAMSettings.ini");
         }
 
         private void AllowAECB_CheckedChanged(object sender, EventArgs e)
         {
-            if (!SettingsLoaded) return;
-
-            AccountManager.WebServer.Set("AllowAccountEditing", AllowAECB.Checked ? "true" : "false");
-            AccountManager.IniSettings.Save("RAMSettings.ini");
         }
 
         private void AllowExternalConnectionsCB_CheckedChanged(object sender, EventArgs e)
         {
-            if (!SettingsLoaded) return;
-
-            AccountManager.WebServer.Set("AllowExternalConnections", AllowExternalConnectionsCB.Checked ? "true" : "false");
-            AccountManager.IniSettings.Save("RAMSettings.ini");
-
-            MessageBox.Show("Roblox Account Manager must be restarted to enable this setting\n\nThis setting requires admin privileges", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void PortNumber_ValueChanged(object sender, EventArgs e)
         {
-            if (!SettingsLoaded) return;
-
-            AccountManager.WebServer.Set("WebServerPort", PortNumber.Value.ToString());
-            AccountManager.IniSettings.Save("RAMSettings.ini");
         }
 
         private void PasswordTextBox_TextChanged(object sender, EventArgs e)
         {
-            if (!SettingsLoaded) return;
-
-            PasswordTextBox.Text = Regex.Replace(PasswordTextBox.Text, "[^0-9a-zA-Z ]", "");
-
-            AccountManager.WebServer.Set("Password", PasswordTextBox.Text);
-            AccountManager.IniSettings.Save("RAMSettings.ini");
         }
 
         #endregion
@@ -355,6 +314,12 @@ namespace RBX_Alt_Manager.Forms
 
         private void ForceUpdateButton_Click(object sender, EventArgs e)
         {
+            if (!Program.AutomaticUpdatesEnabled)
+            {
+                MessageBox.Show("Automatic updates are disabled in this build.", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
             if (!Utilities.YesNoPrompt("Auto Update", "Are you sure you want to update?", "", false)) return;
 
             string AFN = Path.Combine(Directory.GetCurrentDirectory(), "Auto Update.exe");

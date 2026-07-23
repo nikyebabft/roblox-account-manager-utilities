@@ -27,7 +27,6 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using WebSocketSharp;
 
 #pragma warning disable CS0618 // parameter warnings
 
@@ -58,7 +57,7 @@ namespace RBX_Alt_Manager
         private ImportForm ImportAccountsForm;
         private AccountFields FieldsForm;
         private ThemeEditor ThemeForm;
-        private AccountControl ControlForm;
+        private LocalAccountControlForm ControlForm;
         private SettingsForm SettingsForm;
         private RecentGamesForm RGForm;
         private readonly static DateTime startTime = DateTime.Now;
@@ -68,14 +67,11 @@ namespace RBX_Alt_Manager
         private static bool PuppeteerSupported;
         public static string CurrentVersion;
         public OLVListItem SelectedAccountItem { get; private set; }
-        private WebServer AltManagerWS;
-        private string WSPassword { get; set; }
         public System.Timers.Timer AutoCookieRefresh { get; private set; }
 
         public static IniFile IniSettings;
         public static IniSection General;
         public static IniSection Developer;
-        public static IniSection WebServer;
         public static IniSection AccountControl;
         public static IniSection Watcher;
         public static IniSection Prompts;
@@ -113,14 +109,14 @@ namespace RBX_Alt_Manager
 
             General = IniSettings.Section("General");
             Developer = IniSettings.Section("Developer");
-            WebServer = IniSettings.Section("WebServer");
             AccountControl = IniSettings.Section("AccountControl");
             Watcher = IniSettings.Section("Watcher");
             Prompts = IniSettings.Section("Prompts");
 
-            if (!General.Exists("CheckForUpdates")) General.Set("CheckForUpdates", "true");
+            General.Set("CheckForUpdates", "false");
             if (!General.Exists("AccountJoinDelay")) General.Set("AccountJoinDelay", "8");
             if (!General.Exists("AsyncJoin")) General.Set("AsyncJoin", "false");
+            if (!General.Exists("EnableMultiRbx")) General.Set("EnableMultiRbx", "true");
             if (!General.Exists("DisableAgingAlert")) General.Set("DisableAgingAlert", "false");
             if (!General.Exists("SavePasswords")) General.Set("SavePasswords", "true");
             if (!General.Exists("ServerRegionFormat")) General.Set("ServerRegionFormat", "<city>, <countryCode>", "Visit http://ip-api.com/json/1.1.1.1 to see available format options");
@@ -148,23 +144,15 @@ namespace RBX_Alt_Manager
             if (!General.Exists("UseCefSharpBrowser")) General.Set("UseCefSharpBrowser", "false");
 
             if (!Developer.Exists("DevMode")) Developer.Set("DevMode", "false");
-            if (!Developer.Exists("EnableWebServer")) Developer.Set("EnableWebServer", "false");
 
-            if (!WebServer.Exists("WebServerPort")) WebServer.Set("WebServerPort", "7963");
-            if (!WebServer.Exists("AllowGetCookie")) WebServer.Set("AllowGetCookie", "false");
-            if (!WebServer.Exists("AllowGetAccounts")) WebServer.Set("AllowGetAccounts", "false");
-            if (!WebServer.Exists("AllowLaunchAccount")) WebServer.Set("AllowLaunchAccount", "false");
-            if (!WebServer.Exists("AllowAccountEditing")) WebServer.Set("AllowAccountEditing", "false");
-            if (!WebServer.Exists("Password")) WebServer.Set("Password", ""); else WSPassword = WebServer.Get("Password");
-            if (!WebServer.Exists("EveryRequestRequiresPassword")) WebServer.Set("EveryRequestRequiresPassword", "false");
-            if (!WebServer.Exists("AllowExternalConnections")) WebServer.Set("AllowExternalConnections", "false");
-
-            if (!AccountControl.Exists("AllowExternalConnections")) AccountControl.Set("AllowExternalConnections", "false");
+            AccountControl.Set("AllowExternalConnections", "false");
+            if (!AccountControl.Exists("StartOnLaunch")) AccountControl.Set("StartOnLaunch", "false");
+            AccountControl.Set("UsePresence", "true");
             if (!AccountControl.Exists("RelaunchDelay")) AccountControl.Set("RelaunchDelay", "60");
             if (!AccountControl.Exists("LauncherDelayNumber")) AccountControl.Set("LauncherDelayNumber", "9");
-            if (!AccountControl.Exists("NexusPort")) AccountControl.Set("NexusPort", "5242");
 
             InitializeComponent();
+            LaunchNexus.Visible = true;
             this.Rescale();
 
             AccountsList = new List<Account>();
@@ -690,7 +678,7 @@ namespace RBX_Alt_Manager
             if (General.Get<bool>("HideUsernames"))
                 HideUsernamesCheckbox.Checked = true;
 
-            if (General.Get<bool>("CheckForUpdates"))
+            if (Program.AutomaticUpdatesEnabled && General.Get<bool>("CheckForUpdates"))
             {
                 Task.Run(() =>
                 {
@@ -746,33 +734,6 @@ namespace RBX_Alt_Manager
             if (!General.Get<bool>("DisableAgingAlert"))
                 Username.Renderer = new AccountRenderer();
 
-            try
-            {
-                if (Developer.Get<bool>("EnableWebServer"))
-                {
-                    string Port = WebServer.Exists("WebServerPort") ? WebServer.Get("WebServerPort") : "7963";
-
-                    List<string> Prefixes = new List<string>() { $"http://localhost:{Port}/" };
-
-                    if (WebServer.Get<bool>("AllowExternalConnections"))
-                        if (Program.Elevated)
-                            Prefixes.Add($"http://*:{Port}/");
-                        else
-                            using (Process proc = new Process() { StartInfo = new ProcessStartInfo(AppDomain.CurrentDomain.FriendlyName, "-adminRequested") { Verb = "runas" } })
-                                try
-                                {
-                                    proc.Start();
-                                    Environment.Exit(1);
-                                }
-                                catch { }
-
-
-                    AltManagerWS = new WebServer(SendResponse, Prefixes.ToArray());
-                    AltManagerWS.Run();
-                }
-            }
-            catch (Exception x) { MessageBox.Show($"Failed to start webserver!\n\n{x}", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error); }
-
             Task.Run(() =>
             {
                 WebClient WC = new WebClient();
@@ -789,8 +750,6 @@ namespace RBX_Alt_Manager
             PlaceID.AutoCompleteSource = AutoCompleteSource.CustomSource;
 
             Task.Run(LoadRecentGames);
-            Task.Run(RobloxProcess.UpdateMatches);
-
             if (General.Get<bool>("ShuffleJobId"))
                 ShuffleIcon_Click(null, EventArgs.Empty);
 
@@ -889,261 +848,6 @@ namespace RBX_Alt_Manager
                 lock (rgSaveLock)
                     File.WriteAllText(RecentGamesFilePath, JsonConvert.SerializeObject(RecentGames));
             }
-        }
-
-        private readonly List<ServerData> AttemptedJoins = new List<ServerData>();
-
-        private string WebServerResponse(object Message, bool Success) => JsonConvert.SerializeObject(new { Success, Message });
-
-        private string SendResponse(HttpListenerContext Context)
-        {
-            HttpListenerRequest request = Context.Request;
-
-            bool V2 = request.Url.AbsolutePath.StartsWith("/v2/");
-            string AbsolutePath = V2 ? request.Url.AbsolutePath.Substring(3) : request.Url.AbsolutePath;
-
-            string Reply(string Response, bool Success = false, int Code = -1, string Raw = null)
-            {
-                Context.Response.StatusCode = Code > 0 ? Code : (Success ? 200 : 400);
-
-                return V2 ? WebServerResponse(Response, Success) : (Raw ?? Response);
-            }
-
-            if (!request.IsLocal && !WebServer.Get<bool>("AllowExternalConnections")) return Reply("External connections are not allowed", false, 401, string.Empty);
-            if (AbsolutePath == "/favicon.ico") return ""; // always return nothing
-
-            if (AbsolutePath == "/Running") return Reply("Roblox Account Manager is running", true, Raw: "true");
-
-            string Body = new StreamReader(request.InputStream).ReadToEnd();
-            string Method = AbsolutePath.Substring(1);
-            string Account = request.QueryString["Account"];
-            string Password = request.QueryString["Password"];
-
-            if (WebServer.Get<bool>("EveryRequestRequiresPassword") && (WSPassword.Length < 6 || Password != WSPassword)) return Reply("Invalid Password, make sure your password contains 6 or more characters", false, 401, "Invalid Password");
-
-            if ((Method == "GetCookie" || Method == "GetAccounts" || Method == "LaunchAccount" || Method == "FollowUser") && ((WSPassword != null && WSPassword.Length < 6) || (Password != null && Password != WSPassword))) return Reply("Invalid Password, make sure your password contains 6 or more characters", false, 401, "Invalid Password");
-
-            if (Method == "GetAccounts")
-            {
-                if (!WebServer.Get<bool>("AllowGetAccounts")) return Reply("Method `GetAccounts` not allowed", false, 401, "Method not allowed");
-
-                string Names = "";
-                string GroupFilter = request.QueryString["Group"];
-
-                foreach (Account acc in AccountsList)
-                {
-                    if (!string.IsNullOrEmpty(GroupFilter) && acc.Group != GroupFilter) continue;
-
-                    Names += acc.Username + ",";
-                }
-
-                return Reply(Names.Remove(Names.Length - 1), true, Raw: Names.Remove(Names.Length - 1));
-            }
-
-            if (Method == "GetAccountsJson")
-            {
-                if (!WebServer.Get<bool>("AllowGetAccounts")) return Reply("Method `GetAccountsJson` not allowed", false, 401, "Method not allowed");
-
-                string GroupFilter = request.QueryString["Group"];
-                bool ShowCookies = WSPassword.Length >= 6 && Password != WSPassword && request.QueryString["IncludeCookies"] == "true" && WebServer.Get<bool>("AllowGetCookie");
-
-                List<object> Objects = new List<object>();
-
-                foreach (Account acc in AccountsList)
-                {
-                    if (!string.IsNullOrEmpty(GroupFilter) && acc.Group != GroupFilter) continue;
-
-                    object AccountObject = new
-                    {
-                        acc.Username,
-                        acc.UserID,
-                        acc.Alias,
-                        acc.Description,
-                        acc.Group,
-                        acc.CSRFToken,
-                        LastUsed = acc.LastUse.ToRobloxTick(),
-                        Cookie = ShowCookies ? acc.SecurityToken : null,
-                        acc.Fields,
-                    };
-
-                    Objects.Add(AccountObject);
-                }
-
-                return Reply(JsonConvert.SerializeObject(Objects), true);
-            }
-
-            if (Method == "ImportCookie")
-            {
-                Account New = AddAccount(request.QueryString["Cookie"]);
-
-                bool Success = New != null;
-
-                return Reply(Success ? "Cookie successfully imported" : "[ImportCookie] An error was encountered importing the cookie", Success, Raw: Success ? "true" : "false");
-            }
-
-            if (string.IsNullOrEmpty(Account)) return Reply("Empty Account", false);
-
-            Account account = AccountsList.FirstOrDefault(x => x.Username == Account || x.UserID.ToString() == Account);
-
-            if (account == null || !account.GetCSRFToken(out string Token)) return Reply("Invalid Account, the account's cookie may have expired and resulted in the account being logged out", false, Raw: "Invalid Account");
-
-            if (Method == "GetCookie")
-            {
-                if (!WebServer.Get<bool>("AllowGetCookie")) return Reply("Method `GetCookie` not allowed", false, 401, "Method not allowed");
-
-                return Reply(account.SecurityToken, true);
-            }
-
-            if (Method == "LaunchAccount")
-            {
-                if (!WebServer.Get<bool>("AllowLaunchAccount")) return Reply("Method `LaunchAccount` not allowed", false, 401, "Method not allowed");
-
-                bool ValidPlaceId = long.TryParse(request.QueryString["PlaceId"], out long PlaceId); if (!ValidPlaceId) return Reply("Invalid PlaceId provided", false, Raw: "Invalid PlaceId");
-
-                string JobID = !string.IsNullOrEmpty(request.QueryString["JobId"]) ? request.QueryString["JobId"] : "";
-                string FollowUser = request.QueryString["FollowUser"];
-                string JoinVIP = request.QueryString["JoinVIP"];
-
-                account.JoinServer(PlaceId, JobID, FollowUser == "true", JoinVIP == "true");
-
-                return Reply($"Launched {Account} to {PlaceId}", true);
-            }
-
-            if (Method == "FollowUser") // https://github.com/ic3w0lf22/Roblox-Account-Manager/pull/52
-            {
-                if (!WebServer.Get<bool>("AllowLaunchAccount")) return Reply("Method `FollowUser` not allowed", false, 401, "Method not allowed");
-
-                string User = request.QueryString["Username"]; if (string.IsNullOrEmpty(User)) return Reply("Invalid Username Parameter", false);
-
-                if (!GetUserID(User, out long UserId, out var Response))
-                    return Reply($"[{Response.StatusCode} {Response.StatusDescription}] Failed to get UserId: {Response.Content}", false);
-
-                account.JoinServer(UserId, "", true);
-
-                return Reply($"Joining {User}'s game on {Account}", true);
-            }
-
-            if (Method == "GetCSRFToken") return Reply(Token, true);
-            if (Method == "GetAlias") return Reply(account.Alias, true);
-            if (Method == "GetDescription") return Reply(account.Description, true);
-
-            if (Method == "BlockUser" && !string.IsNullOrEmpty(request.QueryString["UserId"]))
-                try
-                {
-                    var Res = account.BlockUserId(request.QueryString["UserId"], Context: Context);
-
-                    return Reply(Res.Content, Res.IsSuccessful, (int)Res.StatusCode);
-                }
-                catch (Exception x) { return Reply(x.Message, false, 500); }
-            if (Method == "UnblockUser" && !string.IsNullOrEmpty(request.QueryString["UserId"]))
-                try
-                {
-                    var Res = account.UnblockUserId(request.QueryString["UserId"], Context: Context);
-
-                    return Reply(Res.Content, Res.IsSuccessful, (int)Res.StatusCode);
-                }
-                catch (Exception x) { return Reply(x.Message, false, 500); }
-            if (Method == "GetBlockedList") try
-                {
-                    var Res = account.GetBlockedList(Context);
-
-                    return Reply(Res.Content, Res.IsSuccessful, (int)Res.StatusCode);
-                }
-                catch (Exception x) { return Reply(x.Message, false, 500); }
-            if (Method == "UnblockEveryone" && account.UnblockEveryone(out string UbRes) is bool UbSuccess) return Reply(UbRes, UbSuccess);
-
-            if (Method == "SetServer" && !string.IsNullOrEmpty(request.QueryString["PlaceId"]) && !string.IsNullOrEmpty(request.QueryString["JobId"]))
-            {
-                string RSP = account.SetServer(Convert.ToInt64(request.QueryString["PlaceId"]), request.QueryString["JobId"], out bool Success);
-
-                return Reply(RSP, Success);
-            }
-
-            if (Method == "SetRecommendedServer")
-            {
-                int attempts = 0;
-                string res = "-1";
-
-                for (int i = RBX_Alt_Manager.ServerList.servers.Count - 1; i > 0; i--)
-                {
-                    if (attempts > 10)
-                        return Reply("Too many failed attempts", false);
-
-                    ServerData server = RBX_Alt_Manager.ServerList.servers[i];
-
-                    if (AttemptedJoins.FirstOrDefault(x => x.id == server.id) != null) continue;
-                    if (AttemptedJoins.Count > 100) AttemptedJoins.Clear();
-
-                    AttemptedJoins.Add(server);
-
-                    attempts++;
-
-                    res = account.SetServer(!string.IsNullOrEmpty(request.QueryString["PlaceId"]) ? Convert.ToInt64(request.QueryString["PlaceId"]) : RBX_Alt_Manager.ServerList.CurrentPlaceID, server.id, out bool iSuccess);
-
-                    if (iSuccess)
-                        return Reply(res, iSuccess);
-                }
-
-                bool Success = !string.IsNullOrEmpty(res);
-
-                return Reply(Success ? "Failed" : res, Success);
-            }
-
-            if (Method == "GetField" && !string.IsNullOrEmpty(request.QueryString["Field"])) return Reply(account.GetField(request.QueryString["Field"]), true);
-
-            if (Method == "SetField" && !string.IsNullOrEmpty(request.QueryString["Field"]) && !string.IsNullOrEmpty(request.QueryString["Value"]))
-            {
-                if (!WebServer.Get<bool>("AllowAccountEditing")) return Reply("Method `SetField` not allowed", false, 401, "Method not allowed");
-
-                account.SetField(request.QueryString["Field"], request.QueryString["Value"]);
-
-                return Reply($"Set Field {request.QueryString["Field"]} to {request.QueryString["Value"]} for {account.Username}", true);
-            }
-            if (Method == "RemoveField" && !string.IsNullOrEmpty(request.QueryString["Field"]))
-            {
-                if (!WebServer.Get<bool>("AllowAccountEditing")) return Reply("Method `RemoveField` not allowed", false, 401, "Method not allowed");
-
-                account.RemoveField(request.QueryString["Field"]);
-
-                return Reply($"Removed Field {request.QueryString["Field"]} from {account.Username}", true);
-            }
-
-            if (Method == "SetAvatar" && Body.TryParseJson(out object _))
-            {
-                account.SetAvatar(Body);
-
-                return Reply($"Attempting to set avatar of {account.Username} to {Body}", true);
-            }
-
-            if (Method == "SetAlias" && !string.IsNullOrEmpty(Body))
-            {
-                if (!WebServer.Get<bool>("AllowAccountEditing")) return Reply("Method `SetAlias` not allowed", false, Raw: "Method not allowed");
-
-                account.Alias = Body;
-                UpdateAccountView(account);
-
-                return Reply($"Set Alias of {account.Username} to {Body}", true);
-            }
-            if (Method == "SetDescription" && !string.IsNullOrEmpty(Body))
-            {
-                if (!WebServer.Get<bool>("AllowAccountEditing")) Reply("Method `SetDescription` not allowed", false, Raw: "Method not allowed");
-
-                account.Description = Body;
-                UpdateAccountView(account);
-
-                return Reply($"Set Description of {account.Username} to {Body}", true);
-            }
-            if (Method == "AppendDescription" && !string.IsNullOrEmpty(Body))
-            {
-                if (!WebServer.Get<bool>("AllowAccountEditing")) return V2 ? WebServerResponse("Method `AppendDescription` not allowed", false) : "Method not allowed";
-
-                account.Description += Body;
-                UpdateAccountView(account);
-
-                return Reply($"Appended Description of {account.Username} with {Body}", true);
-            }
-
-            return Reply("404 not found", false, 404);
         }
 
         private void AccountManager_Shown(object sender, EventArgs e)
@@ -1256,14 +960,27 @@ namespace RBX_Alt_Manager
             bool Enabled = General.Get<bool>("EnableMultiRbx");
 
             if (Enabled && rbxMultiMutex == null)
+            {
+                Mutex candidate = null;
                 try
                 {
-                    rbxMultiMutex = new Mutex(true, "ROBLOX_singletonMutex");
+                    candidate = new Mutex(true, "ROBLOX_singletonMutex", out bool createdNew);
 
-                    if (!rbxMultiMutex.WaitOne(TimeSpan.Zero, true))
+                    if (!createdNew && !candidate.WaitOne(TimeSpan.Zero, true))
+                    {
+                        candidate.Close();
                         return false;
+                    }
+
+                    rbxMultiMutex = candidate;
                 }
-                catch { return false; }
+                catch
+                {
+                    candidate?.Close();
+                    rbxMultiMutex = null;
+                    return false;
+                }
+            }
             else if (!Enabled && rbxMultiMutex != null)
             {
                 rbxMultiMutex.Close();
@@ -1599,8 +1316,6 @@ namespace RBX_Alt_Manager
                 return;
             }
 
-            AltManagerWS?.Stop();
-
             if (PlaceID == null || string.IsNullOrEmpty(PlaceID.Text)) return;
 
             General.Set("SavedPlaceId", PlaceID.Text);
@@ -1774,7 +1489,7 @@ namespace RBX_Alt_Manager
             }
         }
 
-        private void JoinDiscord_Click(object sender, EventArgs e) => Process.Start("https://discord.gg/MsEH7smXY8");
+        private void JoinDiscord_Click(object sender, EventArgs e) => Process.Start("https://discord.gg/pccY2JkndT");
 
         private void OpenBrowser_Click(object sender, EventArgs e)
         {
@@ -1976,24 +1691,21 @@ namespace RBX_Alt_Manager
 
         private void LaunchNexus_Click(object sender, EventArgs e)
         {
-            if (ControlForm != null)
+            if (ControlForm == null)
             {
-                ControlForm.Top = Bottom;
-                ControlForm.Left = Left;
-                ControlForm.Show();
-                ControlForm.BringToFront();
-            }
-            else
-            {
-                ControlForm = new AccountControl
+                ControlForm = new LocalAccountControlForm
                 {
                     StartPosition = FormStartPosition.Manual,
                     Top = Bottom,
                     Left = Left
                 };
-                ControlForm.Show();
                 ControlForm.ApplyTheme();
             }
+
+            ControlForm.Top = Bottom;
+            ControlForm.Left = Left;
+            ControlForm.Show();
+            ControlForm.BringToFront();
         }
 
         private async Task LaunchAccounts(List<Account> Accounts, long PlaceID, string JobID, bool FollowUser = false, bool VIPServer = false)

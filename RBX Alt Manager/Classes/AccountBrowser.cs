@@ -15,7 +15,6 @@ using System.Numerics;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using WebSocketSharp;
 using Yove.Proxy;
 
 namespace RBX_Alt_Manager.Classes

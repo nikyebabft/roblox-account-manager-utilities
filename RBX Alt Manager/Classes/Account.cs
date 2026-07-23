@@ -19,6 +19,10 @@ namespace RBX_Alt_Manager
 {
     public class Account : IComparable<Account>
     {
+        private static readonly object LaunchPreparationLock = new object();
+        private static readonly object BrowserTrackerRandomLock = new object();
+        private static readonly Random BrowserTrackerRandom = new Random();
+
         public bool Valid;
         public string SecurityToken;
         public string Username;
@@ -34,6 +38,7 @@ namespace RBX_Alt_Manager
         [JsonIgnore] public DateTime TokenSet;
         [JsonIgnore] public DateTime LastAppLaunch;
         [JsonIgnore] public string CSRFToken;
+        [JsonIgnore] public string AuthTicketError { get; private set; }
         [JsonIgnore] public UserPresence Presence;
 
         [DllImport("user32.dll", SetLastError = true)]
@@ -112,10 +117,18 @@ namespace RBX_Alt_Manager
         public bool GetAuthTicket(out string Ticket)
         {
             Ticket = string.Empty;
+            AuthTicketError = string.Empty;
 
-            if (!GetCSRFToken(out string Token)) return false;
+            if (!GetCSRFToken(out string Token))
+            {
+                AuthTicketError = $"CSRF handshake failed: {Token}";
+                return false;
+            }
 
-            RestRequest request = MakeRequest("/v1/authentication-ticket/", Method.Post).AddHeader("X-CSRF-TOKEN", Token).AddHeader("Referer", "https://www.roblox.com/games/4924922222/Brookhaven-RP");
+            RestRequest request = MakeRequest("/v1/authentication-ticket/", Method.Post)
+                .AddHeader("X-CSRF-TOKEN", Token)
+                .AddHeader("Referer", "https://www.roblox.com/games/4924922222/Brookhaven-RP")
+                .AddJsonBody(new { });
 
             RestResponse response = AccountManager.AuthClient.Execute(request);
 
@@ -123,11 +136,20 @@ namespace RBX_Alt_Manager
 
             if (TicketHeader != null)
             {
-                Ticket = (string)TicketHeader.Value;
+                Ticket = Convert.ToString(TicketHeader.Value);
 
-                return true;
+                if (!string.IsNullOrEmpty(Ticket))
+                    return true;
             }
 
+            AuthTicketError = $"Roblox returned [{(int)response.StatusCode} {response.StatusCode}]";
+
+            if (!string.IsNullOrWhiteSpace(response.Content))
+                AuthTicketError += $" {response.Content}";
+            else if (!string.IsNullOrWhiteSpace(response.ErrorMessage))
+                AuthTicketError += $" {response.ErrorMessage}";
+
+            Program.Logger.Error($"Failed to get an authentication ticket for {Username}: {AuthTicketError}");
             return false;
         }
 
@@ -412,9 +434,8 @@ namespace RBX_Alt_Manager
             return BlockUserId($"{BlockeeID}", Unblock: true).IsSuccessful;
         }
 
-        public RestResponse BlockUserId(string UserID, bool SkipPinCheck = false, HttpListenerContext Context = null, bool Unblock = false)
+        public RestResponse BlockUserId(string UserID, bool SkipPinCheck = false, bool Unblock = false)
         {
-            if (Context != null) Context.Response.StatusCode = 401;
             if (!SkipPinCheck && !CheckPin(true)) throw new Exception("Pin Locked");
             if (!GetCSRFToken(out string Token)) throw new Exception("Invalid X-CSRF-Token");
 
@@ -424,13 +445,10 @@ namespace RBX_Alt_Manager
 
             Program.Logger.Info($"Block Response for {UserID} | Unblocking: {Unblock}: [{blockRes.StatusCode}] {blockRes.Content}");
 
-            if (Context != null)
-                Context.Response.StatusCode = (int)blockRes.StatusCode;
-
             return blockRes;
         }
 
-        public RestResponse UnblockUserId(string UserID, bool SkipPinCheck = false, HttpListenerContext Context = null) => BlockUserId(UserID, SkipPinCheck, Context, true);
+        public RestResponse UnblockUserId(string UserID, bool SkipPinCheck = false) => BlockUserId(UserID, SkipPinCheck, true);
 
         public bool UnblockEveryone(out string Response)
         {
@@ -471,17 +489,13 @@ namespace RBX_Alt_Manager
             return false;
         }
 
-        public RestResponse GetBlockedList(HttpListenerContext Context = null)
+        public RestResponse GetBlockedList()
         {
-            if (Context != null) Context.Response.StatusCode = 401;
-
             if (!CheckPin(true)) throw new Exception("Pin is Locked");
 
             RestRequest request = MakeRequest($"v1/users/get-detailed-blocked-users", Method.Get);
 
             RestResponse response = AccountManager.AccountClient.Execute(request);
-
-            if (Context != null) Context.Response.StatusCode = (int)response.StatusCode;
 
             return response;
         }
@@ -506,12 +520,12 @@ namespace RBX_Alt_Manager
         {
             if (string.IsNullOrEmpty(BrowserTrackerID))
             {
-                Random r = new Random();
-
-                BrowserTrackerID = r.Next(100000, 175000).ToString() + r.Next(100000, 900000).ToString(); // oh god this is ugly
+                lock (BrowserTrackerRandomLock)
+                    BrowserTrackerID = BrowserTrackerRandom.Next(100000, 175000).ToString() + BrowserTrackerRandom.Next(100000, 900000).ToString();
             }
 
-            try { ClientSettingsPatcher.PatchSettings(); } catch (Exception Ex) { Program.Logger.Error($"Failed to patch ClientAppSettings: {Ex}"); }
+            lock (LaunchPreparationLock)
+                try { ClientSettingsPatcher.PatchSettings(); } catch (Exception Ex) { Program.Logger.Error($"Failed to patch ClientAppSettings: {Ex}"); }
 
             if (!GetCSRFToken(out string Token)) return $"ERROR: Account Session Expired, re-add the account or try again. (Invalid X-CSRF-Token)\n{Token}";
 
@@ -520,7 +534,7 @@ namespace RBX_Alt_Manager
 
             if (GetAuthTicket(out string Ticket))
             {
-                if (AccountManager.General.Get<bool>("AutoCloseLastProcess"))
+                if (AccountManager.General.Get<bool>("AutoCloseLastProcess") && !Internal)
                 {
                     try
                     {
@@ -658,12 +672,15 @@ namespace RBX_Alt_Manager
                             
                             Launcher.WaitForExit();
 
+                            Program.Logger.Info($"Dispatched {Username} to place {PlaceID}, job {JobID}");
+
                             AccountManager.Instance.NextAccount();
 
                             _ = Task.Run(AdjustWindowPosition);
                         }
                         catch (Exception x)
                         {
+                            Program.Logger.Error($"Failed to dispatch {Username} to place {PlaceID}, job {JobID}: {x}");
                             Utilities.InvokeIfRequired(AccountManager.Instance, () => MessageBox.Show($"ERROR: Failed to launch Roblox! Try re-installing Roblox.\n\n{x.Message}{x.StackTrace}", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error));
                             AccountManager.Instance.CancelLaunching();
                             AccountManager.Instance.NextAccount();
@@ -674,7 +691,7 @@ namespace RBX_Alt_Manager
                 }
             }
             else
-                return "ERROR: Invalid Authentication Ticket, re-add the account or try again\n(Failed to get Authentication Ticket, Roblox has probably signed you out)";
+                return $"ERROR: Failed to get Authentication Ticket\n{AuthTicketError}";
         }
 
         public async void AdjustWindowPosition()
