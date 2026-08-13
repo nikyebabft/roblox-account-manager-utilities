@@ -208,7 +208,8 @@ namespace RBX_Alt_Manager
                 if (line.StartsWith("[") && line.EndsWith("]"))
                 {
                     var sectionName = line.Substring(1, line.Length - 2);
-                    if (sectionName == "RBX Alt Manager") sectionName = "Roblox Account Manager"; // support old themes
+                    if (sectionName == "RBX Alt Manager" || sectionName == "Roblox Account Manager")
+                        sectionName = "Roblox Account Manager"; // support themes from either legacy product name
                     if (!_sections.ContainsKey(sectionName))
                     {
                         section = new IniSection(sectionName);

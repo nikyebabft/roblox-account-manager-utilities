@@ -59,6 +59,23 @@ namespace RBX_Alt_Manager.Classes
             return null;
         }
 
+        public static async Task<UserPresence> GetPresenceForAccount(Account account)
+        {
+            if (account == null || account.UserID <= 0 || string.IsNullOrWhiteSpace(account.SecurityToken) || !Utilities.IsConnectedToInternet())
+                return null;
+
+            var Request = account.MakeRequest("v1/presence/users", Method.Post)
+                .AddJsonBody(new { userIds = new[] { account.UserID } });
+            var Response = await PresenceClient.PostAsync(Request);
+
+            if (Response.IsSuccessful && JsonConvert.DeserializeObject(Response.Content) is JObject Data && Data.ContainsKey("userPresences"))
+                return Data["userPresences"].ToObject<List<UserPresence>>()
+                    .FirstOrDefault(Presence => Presence.userId == account.UserID);
+
+            Program.Logger.Warn($"Authenticated presence lookup failed for {account.Username}: {(int)Response.StatusCode} {Response.StatusDescription}");
+            return null;
+        }
+
         public static async Task<UserPresence> GetPresenceSingular(long UserId) => ((await GetPresence(UserId)) is Dictionary<long, UserPresence> Dict && Dict.ContainsKey(UserId)) ? Dict[UserId] : null;
     }
 

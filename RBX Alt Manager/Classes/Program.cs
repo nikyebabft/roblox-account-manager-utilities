@@ -11,7 +11,6 @@ using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using WebSocketSharp;
 
 namespace RBX_Alt_Manager
 {
@@ -22,6 +21,8 @@ namespace RBX_Alt_Manager
         /// </summary>
 
         public static readonly ILog Logger = LogManager.GetLogger("Account Manager");
+        // Automatic code updates are not part of this fork.
+        internal static readonly bool AutomaticUpdatesEnabled = false;
         public static bool Closed = false; // RobloxProcess.cs would cause the program to chill in the background as long roblox was also running
         public static bool Elevated;
         public static float Scale
@@ -59,6 +60,10 @@ namespace RBX_Alt_Manager
         {
             int Stupid = 1337;
 
+            // Shortcuts and app launchers may inherit a protected working directory.
+            // All local data/config paths are intentionally relative to the executable.
+            Directory.SetCurrentDirectory(Path.GetDirectoryName(Application.ExecutablePath));
+
             try
             {
                 if (Directory.GetParent(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location)).FullName.Contains(Path.GetTempPath().Remove(Path.GetTempPath().Length - 1)))
@@ -83,6 +88,12 @@ namespace RBX_Alt_Manager
 #else
             bool IsAutoUpdater = Application.ExecutablePath.EndsWith("Auto Update.exe");
 #endif
+
+            if (Arguments.Length == 1 && Arguments[0] == "-update" && !AutomaticUpdatesEnabled)
+            {
+                MessageBox.Show("Automatic updates are disabled in this build.", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
 
             if (!IsAutoUpdater && !File.Exists($"{Application.ExecutablePath}.config"))
             {
@@ -137,17 +148,20 @@ namespace RBX_Alt_Manager
             {
                 string AppConfigPath = $"{Application.ExecutablePath}.config";
                 string LogConfigPath = Path.Combine(Environment.CurrentDirectory, "log4.config");
-                string AppConfigHash = Utilities.FileSHA256(AppConfigPath);
                 string LogConfigHash = Utilities.FileSHA256(LogConfigPath);
 
-                bool AppConfigValid = File.Exists(AppConfigPath) && AppConfigHash == Resources.AppConfigHash;
                 bool Log4ConfigValid = File.Exists(LogConfigPath) && LogConfigHash == Resources.Log4ConfigHash;
 
-                if (!AppConfigValid || !Log4ConfigValid)
+                if (!File.Exists(AppConfigPath))
                 {
-                    Logger.Warn($"Restarting app due to config hash mismatch\n[App.config]\n\tCurrent:  {AppConfigHash}\n\tExpected: {Resources.AppConfigHash}\n[log4.config]\n\tCurrent:  {LogConfigHash}\n\tExpected: {Resources.Log4ConfigHash}");
+                    MessageBox.Show("Roblox Account Manager.exe.config is missing. Extract the complete portable build and try again.", "Roblox Account Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
 
-                    File.WriteAllBytes(AppConfigPath, Resources.App);
+                if (!Log4ConfigValid)
+                {
+                    Logger.Warn($"Restarting app due to log configuration hash mismatch\nCurrent:  {LogConfigHash}\nExpected: {Resources.Log4ConfigHash}");
+
                     File.WriteAllBytes(LogConfigPath, Resources.log4);
 
                     Process.Start(Application.ExecutablePath, "-restart");

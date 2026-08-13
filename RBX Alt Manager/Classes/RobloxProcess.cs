@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Net.Http;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -35,33 +34,6 @@ namespace RBX_Alt_Manager.Classes
             { "ReturnToApp1", @"\[FLog::SingleSurfaceApp\] returnToLuaApp: \.\.\. App not yet initialized, returning from game\." },
             { "ReturnToApp2", @"\[FLog::SingleSurfaceApp\] returnToLuaApp: \.\.\. App has been initialized, returning from game\." }
         };
-
-        public static async void UpdateMatches()
-        {
-            try
-            {
-                using (HttpClient Client = new HttpClient())
-                {
-                    string MatchList = await Client.GetStringAsync("https://github.com/ic3w0lf22/Roblox-Account-Manager/raw/master/RBX%20Alt%20Manager/Resources/WatcherRegexMatches.txt");
-
-                    foreach (string Line in MatchList.Split('\n'))
-                    {
-                        int Split = Line.IndexOf('='); if (Split < 0) continue;
-
-                        string Name = Line.Substring(0, Split);
-                        string Value = Line.Substring(Split + 1);
-
-                        if (Matches.ContainsKey(Name)) Matches.Remove(Name);
-
-                        Matches.Add(Name, Value);
-                    }
-                }
-            }
-            catch (Exception exception)
-            {
-                Program.Logger.Error($"Couldn't update \"Matches\" dictionary: {exception}");
-            }
-        }
 
         public RobloxProcess(Process process)
         {
